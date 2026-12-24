@@ -1,0 +1,50 @@
+name: Security checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  security-checks:
+    name: Python checks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate Python syntax
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          paths = subprocess.check_output(["git", "ls-files", "-z", "--", "*.py"]).split(b"\0")
+          paths = [Path(p.decode("utf-8")) for p in paths if p]
+          if not paths:
+              raise SystemExit("No Python source files found")
+          for path in paths:
+              compile(path.read_bytes(), str(path), "exec")
+              print(f"Validated {path}")
+          PY
+      - name: Install Bandit from Ubuntu package repositories
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bandit
+      - name: Check high-severity, high-confidence findings
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '{}\n' > bandit-ci.yml
+          /usr/bin/bandit -c bandit-ci.yml -r "$GITHUB_WORKSPACE" -lll -iii --ignore-nosec
+      - name: Report broader Bandit findings
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP"
+          /usr/bin/bandit -c bandit-ci.yml -r "$GITHUB_WORKSPACE" -ll -ii --ignore-nosec
